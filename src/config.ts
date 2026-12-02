@@ -55,8 +55,8 @@ export const INITIAL_STATE = {
 } as const;
 
 export const VERSIONS = {
-  OXLINT: "1.73.0",
-  TSGOLINT: "0.24.1",
+  OXLINT: "1.96.0",
+  TSGOLINT: "7.0.2009",
 } as const;
 
 export const ANSI = {

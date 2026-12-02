@@ -4,14 +4,38 @@ import type { State, OxlintRule, RuleStatus } from "./types.js";
 import { loadRules } from "./oxlint/rules.js";
 import { INITIAL_STATE, VERSIONS } from "./config.js";
 
-function detectVersion(pkg: string, fallback: string): string {
+type LocalPackage = {
+  version?: string;
+  peerDependencies?: Record<string, string>;
+};
+
+function readLocalPackage(pkg: string): LocalPackage | null {
   try {
     const pkgJsonPath = path.join(process.cwd(), "node_modules", pkg, "package.json");
-    const { version } = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8"));
-    return version;
+    return JSON.parse(fs.readFileSync(pkgJsonPath, "utf8"));
   } catch {
-    return fallback;
+    return null;
   }
+}
+
+function minVersionFromRange(range: string | undefined): string | undefined {
+  return range?.match(/\d+\.\d+\.\d+/)?.[0];
+}
+
+export function resolveVersions(): { oxlintVersion: string; tsgolintVersion: string } {
+  const oxlint = readLocalPackage("oxlint");
+  const tsgolint = readLocalPackage("oxlint-tsgolint");
+
+  if (!oxlint?.version) {
+    return { oxlintVersion: VERSIONS.OXLINT, tsgolintVersion: VERSIONS.TSGOLINT };
+  }
+
+  const tsgolintVersion =
+    tsgolint?.version ??
+    minVersionFromRange(oxlint.peerDependencies?.["oxlint-tsgolint"]) ??
+    VERSIONS.TSGOLINT;
+
+  return { oxlintVersion: oxlint.version, tsgolintVersion };
 }
 
 let state: State = {
@@ -34,8 +58,7 @@ let state: State = {
 };
 
 export function initializeState(): void {
-  state.oxlintVersion = detectVersion("oxlint", VERSIONS.OXLINT);
-  state.tsgolintVersion = detectVersion("oxlint-tsgolint", VERSIONS.TSGOLINT);
+  state = { ...state, ...resolveVersions() };
   state = { ...state, ...loadRules() };
 }
 
