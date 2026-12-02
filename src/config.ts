@@ -31,8 +31,10 @@ export const SCROLL = {
 export const INSIGHTS = {
   PADDING: 2,
   TITLE_SPACING: 2,
-  CATEGORY_LABEL_WIDTH: 20,
-  PERCENTAGE_WIDTH: 4,
+  LABEL_WIDTH: 16,
+  COUNT_WIDTH: 6,
+  PERCENT_WIDTH: 8,
+  COLUMN_WIDTH: 36,
 } as const;
 
 export const DETAILS = {

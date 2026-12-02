@@ -2,7 +2,13 @@ import { stdout } from "node:process";
 import { getState, setState } from "../state.js";
 import { ANSI, SYMBOLS, LABELS } from "../config.js";
 import { colorize, writeAt, formatFooter } from "./helpers.js";
-import { drawBox, drawToggled, drawDetails, drawInsightsView } from "./components.js";
+import {
+  drawBox,
+  drawToggled,
+  drawDetails,
+  drawInsightsView,
+  getCategoryColor,
+} from "./components.js";
 import { calculateLayout, updateScroll } from "./layout.js";
 
 export function render(): void {
@@ -41,9 +47,7 @@ export function render(): void {
         height: layout.rules.height,
       },
       insightsData: state.insightsData,
-      rulesByCategory: state.rulesByCategory,
       ruleIndex: state.ruleIndex,
-      categories: state.categories,
     });
   } else {
     drawBox({
@@ -54,6 +58,7 @@ export function render(): void {
       selectedIndex: state.selectedCategoryIndex,
       scrollOffset: catScroll,
       isActive: state.activePane === 0,
+      getItemColor: (category) => getCategoryColor(state.rulesByCategory[category] ?? []),
     });
 
     drawToggled({

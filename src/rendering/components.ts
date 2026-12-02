@@ -1,13 +1,21 @@
-import type { OxlintRule, TuiBox } from "../types.js";
+import type { OxlintRule, RuleStatus, TuiBox } from "../types.js";
 import type { RuleIndex } from "../oxlint/rule-keys.js";
 import { ANSI, BOX, LABELS, DETAIL_FIELDS, DIMENSIONS, INSIGHTS, DETAILS } from "../config.js";
 import { colorize, writeAt, truncateWithEllipsis, wrapString } from "./helpers.js";
 import { calculateScrollThumb } from "./layout.js";
-import {
-  calculateCategoryCounts,
-  sortCategoriesByCount,
-  calculateFixabilityStats,
-} from "./insights-utils.js";
+import { FIXABILITY, summarizeViolations, type InsightRow } from "./insights-utils.js";
+
+const STATUS_COLORS: Record<RuleStatus, string> = {
+  error: ANSI.error,
+  warn: ANSI.warn,
+  off: ANSI.dim,
+};
+
+export function getCategoryColor(rules: OxlintRule[]): string {
+  const status = rules[0]?.configStatus;
+  if (!status || rules.some((rule) => rule.configStatus !== status)) return ANSI.dim;
+  return STATUS_COLORS[status];
+}
 
 export function drawBoxFrame(
   buffer: string[],
@@ -53,6 +61,7 @@ export function drawBox({
   isActive,
   title,
   tuiBox,
+  getItemColor,
 }: {
   buffer: string[];
   items: (OxlintRule | string)[];
@@ -61,6 +70,7 @@ export function drawBox({
   isActive: boolean;
   title: string;
   tuiBox: TuiBox;
+  getItemColor?: (item: string) => string;
 }): void {
   const borderColor = isActive ? ANSI.borderActive : ANSI.borderInactive;
   const innerHeight = tuiBox.height - DIMENSIONS.BOX_BORDER;
@@ -105,13 +115,11 @@ export function drawBox({
       tuiBox.width - DIMENSIONS.CONTENT_PADDING,
     );
 
-    let itemColor: string = ANSI.dim;
-    if (isRule) {
-      if (item.configStatus === "error") itemColor = ANSI.error;
-      else if (item.configStatus === "warn") itemColor = ANSI.warn;
-      else if (item.isActive) itemColor = ANSI.success;
-      if (item.hits && item.hits > 0) itemColor = ANSI.highlight;
-    }
+    const itemColor = isRule
+      ? item.hits
+        ? ANSI.highlight
+        : STATUS_COLORS[item.configStatus]
+      : (getItemColor?.(item) ?? ANSI.dim);
 
     writeAt({ buffer, row: tuiBox.row + 1 + i, col: tuiBox.col + 2, content: "" });
 
@@ -185,16 +193,9 @@ export function drawDetails({
 
   if (!rule) return;
 
-  const statusColor =
-    rule.configStatus === "error"
-      ? ANSI.error
-      : rule.configStatus === "warn"
-        ? ANSI.warn
-        : ANSI.dim;
-
   const metadata: [string, string][] = [
     [DETAIL_FIELDS[0], rule.value],
-    [DETAIL_FIELDS[1], colorize(rule.configStatus.toUpperCase(), statusColor)],
+    [DETAIL_FIELDS[1], colorize(rule.configStatus.toUpperCase(), STATUS_COLORS[rule.configStatus])],
     [DETAIL_FIELDS[2], rule.category],
     [DETAIL_FIELDS[3], rule.scope],
     [DETAIL_FIELDS[4], rule.fix || LABELS.na],
@@ -253,101 +254,124 @@ export function drawDetails({
   }
 }
 
+const FIXABILITY_COLORS: Record<string, string> = {
+  [FIXABILITY.fixable]: ANSI.success,
+  [FIXABILITY.manual]: ANSI.warn,
+};
+
+function drawInsightSection({
+  buffer,
+  row,
+  col,
+  maxRow,
+  title,
+  rows,
+  total,
+  colors = {},
+}: {
+  buffer: string[];
+  row: number;
+  col: number;
+  maxRow: number;
+  title: string;
+  rows: InsightRow[];
+  total: number;
+  colors?: Record<string, string>;
+}): number {
+  writeAt({ buffer, row, col, content: colorize(title, ANSI.highlight) });
+
+  rows.forEach((item, index) => {
+    const itemRow = row + 1 + index;
+    if (itemRow > maxRow) return;
+
+    const count = colorize(
+      String(item.count).padStart(INSIGHTS.COUNT_WIDTH),
+      colors[item.name] ?? ANSI.highlight,
+    );
+    const percent = colorize(
+      `${((item.count / total) * 100).toFixed(1)}%`.padStart(INSIGHTS.PERCENT_WIDTH),
+      ANSI.dim,
+    );
+    writeAt({
+      buffer,
+      row: itemRow,
+      col,
+      content: `${item.name.padEnd(INSIGHTS.LABEL_WIDTH)}${count}${percent}`,
+    });
+  });
+
+  return row + 1 + rows.length;
+}
+
 export function drawInsightsView({
   buffer,
   tuiBox,
   insightsData,
-  rulesByCategory,
   ruleIndex,
-  categories,
 }: {
   buffer: string[];
   tuiBox: TuiBox;
   insightsData: any[];
-  rulesByCategory: Record<string, OxlintRule[]>;
   ruleIndex: RuleIndex;
-  categories: string[];
 }): void {
   drawBoxFrame(buffer, tuiBox, LABELS.insights, ANSI.highlight);
 
-  const innerHeight = tuiBox.height - DIMENSIONS.BOX_BORDER;
-  let currentRow = tuiBox.row + INSIGHTS.TITLE_SPACING;
-  const padding = INSIGHTS.PADDING;
+  const messageRow = tuiBox.row + INSIGHTS.TITLE_SPACING;
+  const contentCol = tuiBox.col + INSIGHTS.PADDING;
 
   if (!insightsData) {
     writeAt({
       buffer,
-      row: tuiBox.row + 2,
-      col: tuiBox.col + 2,
+      row: messageRow,
+      col: contentCol,
       content: colorize("Generating Insights...", ANSI.highlight),
     });
     return;
   }
 
-  const categoryCounts = calculateCategoryCounts(insightsData, rulesByCategory, ruleIndex);
-  const sortedCategories = sortCategoriesByCount(categories, categoryCounts);
-
-  if (sortedCategories.length === 0) {
+  if (insightsData.length === 0) {
     writeAt({
       buffer,
-      row: tuiBox.row + 2,
-      col: tuiBox.col + 2,
+      row: messageRow,
+      col: contentCol,
       content: colorize("No rule violations found!", ANSI.success),
     });
     return;
   }
 
-  const totalViolations = insightsData.length;
+  const total = insightsData.length;
+  const { byCategory, byPlugin, byFixability } = summarizeViolations(insightsData, ruleIndex);
+  const maxRow = tuiBox.row + tuiBox.height - DIMENSIONS.BOX_BORDER - 1;
+  const sectionRow = messageRow + INSIGHTS.TITLE_SPACING;
+  const section = { buffer, maxRow, total };
 
   writeAt({
     buffer,
-    row: currentRow,
-    col: tuiBox.col + padding,
-    content: `${colorize("Violations by Category", ANSI.highlight)} ${colorize(`(${totalViolations} total)`, ANSI.dim)}`,
-  });
-  currentRow += INSIGHTS.TITLE_SPACING;
-
-  const fixStats = calculateFixabilityStats(insightsData, ruleIndex);
-  const fixablePercent = ((fixStats.fixable / totalViolations) * 100).toFixed(1);
-  const notFixablePercent = ((fixStats.notFixable / totalViolations) * 100).toFixed(1);
-
-  const rightColStart = tuiBox.col + padding + 40;
-  writeAt({
-    buffer,
-    row: currentRow - INSIGHTS.TITLE_SPACING,
-    col: rightColStart,
-    content: colorize("Fixability", ANSI.highlight),
+    row: messageRow,
+    col: contentCol,
+    content: `${colorize("Violations", ANSI.highlight)} ${colorize(`(${total} total)`, ANSI.dim)}`,
   });
 
-  writeAt({
-    buffer,
-    row: currentRow,
-    col: rightColStart,
-    content: `${"Auto-fixable".padEnd(15)} ${colorize(`${fixStats.fixable}`.padStart(4), ANSI.success)} ${colorize(`${fixablePercent}%`.padStart(4), ANSI.dim)}`,
+  const fixabilityRow = drawInsightSection({
+    ...section,
+    row: sectionRow,
+    col: contentCol,
+    title: "By category",
+    rows: byCategory,
   });
-
-  writeAt({
-    buffer,
-    row: currentRow + 1,
-    col: rightColStart,
-    content: `${"Manual fix".padEnd(15)} ${colorize(`${fixStats.notFixable}`.padStart(4), ANSI.warn)} ${colorize(`${notFixablePercent}%`.padStart(4), ANSI.dim)}`,
+  drawInsightSection({
+    ...section,
+    row: fixabilityRow + 1,
+    col: contentCol,
+    title: "Fixability",
+    rows: byFixability,
+    colors: FIXABILITY_COLORS,
   });
-
-  sortedCategories.forEach((item, index) => {
-    const row = currentRow + index;
-    if (row < tuiBox.row + innerHeight - 1) {
-      const percentage = ((item.count / totalViolations) * 100).toFixed(1);
-
-      const label = item.name.padEnd(INSIGHTS.CATEGORY_LABEL_WIDTH);
-      const countStr = item.count.toString().padStart(7);
-      const percentStr = percentage.padStart(4) + "%";
-
-      writeAt({
-        buffer,
-        row,
-        col: tuiBox.col + padding,
-        content: `${label} ${colorize(countStr, ANSI.highlight)} ${colorize(percentStr, ANSI.dim)}`,
-      });
-    }
+  drawInsightSection({
+    ...section,
+    row: sectionRow,
+    col: contentCol + INSIGHTS.COLUMN_WIDTH,
+    title: "By plugin",
+    rows: byPlugin,
   });
 }
