@@ -3,6 +3,7 @@ import path from "node:path";
 import type { State, OxlintRule, RuleStatus } from "./types.js";
 import { loadRules } from "./oxlint/rules.js";
 import { INITIAL_STATE, VERSIONS } from "./config.js";
+import { createRuleIndex, ruleKey } from "./oxlint/rule-keys.js";
 
 type LocalPackage = {
   version?: string;
@@ -50,6 +51,8 @@ let state: State = {
   message: INITIAL_STATE.MESSAGE,
   messageType: INITIAL_STATE.MESSAGE_TYPE,
   categories: [],
+  rules: [],
+  ruleIndex: createRuleIndex([]),
   rulesByCategory: {},
   config: {},
   configPath: INITIAL_STATE.CONFIG_PATH,
@@ -87,60 +90,21 @@ export function setInsightsData(data: any): void {
   state.insightsData = data;
 }
 
-export function updateRuleHits(
-  hitCounts: Record<string, number>,
-  lintedRules?: OxlintRule[],
-): void {
-  if (lintedRules) {
-    lintedRules.forEach((rule) => {
-      rule.hits = 0;
-    });
-  } else {
-    Object.keys(state.rulesByCategory).forEach((cat) => {
-      state.rulesByCategory[cat].forEach((r) => {
-        r.hits = 0;
-      });
-    });
+export function updateRuleHits(diagnostics: { code?: string }[], lintedRules: OxlintRule[]): void {
+  const hitCounts = new Map<OxlintRule, number>();
+  for (const { code } of diagnostics) {
+    const rule = state.ruleIndex.fromDiagnostic(code);
+    if (rule) hitCounts.set(rule, (hitCounts.get(rule) ?? 0) + 1);
   }
 
-  Object.entries(hitCounts).forEach(([code, count]) => {
-    Object.values(state.rulesByCategory).some((rules) => {
-      const ruleToUpdate = rules.find((r) => {
-        if (code === r.value) return true;
-        if (code === `${r.scope}/${r.value}`) return true;
-        if (code === `${r.scope}(${r.value})`) return true;
-        if (code.endsWith(`(${r.value})`)) return true;
-        return false;
-      });
-      if (ruleToUpdate) {
-        ruleToUpdate.hits = count;
-        return true;
-      }
-      return false;
-    });
-    return false;
-  });
+  for (const rule of lintedRules) rule.hits = 0;
+  for (const [rule, count] of hitCounts) rule.hits = count;
 }
 
 export function updateConfigRule(rule: OxlintRule, newStatus: RuleStatus): void {
-  if (!state.config) state.config = { rules: {} };
-  if (!state.config.rules) state.config.rules = {};
-
-  try {
-    const ruleName = rule.value;
-    const canonicalKey =
-      rule.scope === "oxc" || rule.scope === "eslint" ? ruleName : `${rule.scope}/${ruleName}`;
-
-    const rules = state.config.rules;
-    const existingKey = Object.keys(rules).find(
-      (key) => key === canonicalKey || key === ruleName || key.endsWith(`/${ruleName}`),
-    );
-    const targetKey = existingKey || canonicalKey;
-
-    rules[targetKey] = newStatus;
-  } catch {
-    setMessage("Failed to update internal state", "error");
-  }
+  const rules = (state.config.rules ??= {});
+  const existingKey = Object.keys(rules).find((key) => state.ruleIndex.fromConfigKey(key) === rule);
+  rules[existingKey ?? ruleKey(rule)] = newStatus;
 }
 
 export function getCurrentCategory(): string {

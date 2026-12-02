@@ -1,9 +1,9 @@
 import type { OxlintRule, TuiBox } from "../types.js";
+import type { RuleIndex } from "../oxlint/rule-keys.js";
 import { ANSI, BOX, LABELS, DETAIL_FIELDS, DIMENSIONS, INSIGHTS, DETAILS } from "../config.js";
 import { colorize, writeAt, truncateWithEllipsis, wrapString } from "./helpers.js";
 import { calculateScrollThumb } from "./layout.js";
 import {
-  buildRuleToGroupsMap,
   calculateCategoryCounts,
   sortCategoriesByCount,
   calculateFixabilityStats,
@@ -258,12 +258,14 @@ export function drawInsightsView({
   tuiBox,
   insightsData,
   rulesByCategory,
+  ruleIndex,
   categories,
 }: {
   buffer: string[];
   tuiBox: TuiBox;
   insightsData: any[];
   rulesByCategory: Record<string, OxlintRule[]>;
+  ruleIndex: RuleIndex;
   categories: string[];
 }): void {
   drawBoxFrame(buffer, tuiBox, LABELS.insights, ANSI.highlight);
@@ -282,9 +284,7 @@ export function drawInsightsView({
     return;
   }
 
-  const rulesToGroups = buildRuleToGroupsMap(rulesByCategory);
-
-  const categoryCounts = calculateCategoryCounts(insightsData, rulesToGroups);
+  const categoryCounts = calculateCategoryCounts(insightsData, rulesByCategory, ruleIndex);
   const sortedCategories = sortCategoriesByCount(categories, categoryCounts);
 
   if (sortedCategories.length === 0) {
@@ -307,7 +307,7 @@ export function drawInsightsView({
   });
   currentRow += INSIGHTS.TITLE_SPACING;
 
-  const fixStats = calculateFixabilityStats(insightsData, rulesByCategory);
+  const fixStats = calculateFixabilityStats(insightsData, ruleIndex);
   const fixablePercent = ((fixStats.fixable / totalViolations) * 100).toFixed(1);
   const notFixablePercent = ((fixStats.notFixable / totalViolations) * 100).toFixed(1);
 

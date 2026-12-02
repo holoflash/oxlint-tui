@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { platform } from "node:process";
-import type { LintOptions, OxlintRule } from "../types.js";
+import type { LintOptions, OxlintRule, RuleStatus } from "../types.js";
 import {
   getState,
   setMessage,
@@ -9,17 +9,53 @@ import {
   setInsightsData,
 } from "../state.js";
 import { render } from "../rendering/render.js";
+import { pluginFlag, ruleKey } from "./rule-keys.js";
+
+const SEVERITY_FLAGS: Record<RuleStatus, string> = { error: "-D", warn: "-W", off: "-A" };
+
+function getLintedRules({ rule, rules, isRunAll }: LintOptions): OxlintRule[] {
+  const state = getState();
+  if (rule) return [rule];
+  if (rules && rules.length > 0) return rules;
+  if (isRunAll) return state.rules;
+  return state.rules.filter((r) => r.isActive);
+}
+
+function buildRuleArgs(
+  options: LintOptions,
+  lintedRules: OxlintRule[],
+): { ruleArgs: string[]; pluginRules: OxlintRule[] } {
+  if (options.isRunAll) {
+    return { ruleArgs: ["-A", "all", "-W", "all"], pluginRules: lintedRules };
+  }
+  if (options.rule || (options.rules && options.rules.length > 0)) {
+    const ruleArgs = ["-A", "all", ...lintedRules.flatMap((r) => ["-D", ruleKey(r)])];
+    return { ruleArgs, pluginRules: lintedRules };
+  }
+
+  const { config, ruleIndex } = getState();
+  const ruleArgs: string[] = [];
+  const pluginRules: OxlintRule[] = [];
+
+  for (const [key, value] of Object.entries(config.rules ?? {})) {
+    const status = Array.isArray(value) ? value[0] : value;
+    const flag = SEVERITY_FLAGS[status];
+    if (!flag) continue;
+
+    const target = ruleIndex.fromConfigKey(key);
+    ruleArgs.push(flag, target ? ruleKey(target) : key);
+    if (target && status !== "off") pluginRules.push(target);
+  }
+
+  return { ruleArgs, pluginRules };
+}
 
 function buildLintArgs(options: LintOptions): string[] {
-  const { rule, isRunAll } = options;
   const state = getState();
-
-  const typeAware =
-    rule || isRunAll
-      ? true
-      : Object.values(state.rulesByCategory)
-          .flat()
-          .some((ruleItem) => ruleItem.isActive && ruleItem.type_aware === true);
+  const lintedRules = getLintedRules(options);
+  const { ruleArgs, pluginRules } = buildRuleArgs(options, lintedRules);
+  const pluginFlags = new Set(pluginRules.flatMap((r) => pluginFlag(r.scope) ?? []));
+  const typeAware = lintedRules.some((r) => r.type_aware === true);
 
   const args = ["-q", "--yes", "--package", `oxlint@${state.oxlintVersion}`];
 
@@ -27,34 +63,12 @@ function buildLintArgs(options: LintOptions): string[] {
     args.push("--package", `oxlint-tsgolint@${state.tsgolintVersion}`);
   }
 
-  args.push("--", "oxlint");
+  args.push("--", "oxlint", "--format=json", ...pluginFlags);
 
-  if (typeAware) {
-    args.push("--type-aware");
-  }
+  if (typeAware) args.push("--type-aware");
+  if (state.configPath) args.push("-c", state.configPath);
 
-  args.push("--format=json");
-
-  if (isRunAll) {
-    args.push("-A", "all", "-W", "all");
-  } else if (rule) {
-    const ruleName = `${rule.scope}/${rule.value}`;
-    args.push("-A", "all", "-D", ruleName);
-  } else if (options.rules && options.rules.length > 0) {
-    args.push("-A", "all");
-    options.rules.forEach((r) => {
-      args.push("-D", `${r.scope}/${r.value}`);
-    });
-  } else if (state.config && state.config.rules) {
-    Object.entries(state.config.rules).forEach(([key, status]) => {
-      const val = Array.isArray(status) ? status[0] : status;
-      if (val === "error") args.push("-D", key);
-      else if (val === "warn") args.push("-W", key);
-      else if (val === "off") args.push("-A", key);
-    });
-  }
-
-  return args;
+  return [...args, ...ruleArgs];
 }
 
 function buildLintMessage(options: LintOptions): string {
@@ -79,31 +93,13 @@ function buildLintMessage(options: LintOptions): string {
   return message;
 }
 
-function processLintOutput(stdoutData: string, stderrData: string, options?: LintOptions): void {
+function processLintOutput(stdoutData: string, stderrData: string, options: LintOptions): void {
   try {
     const output = JSON.parse(stdoutData || "{}");
     const insightsData = output.diagnostics || [];
     setInsightsData(insightsData);
 
-    const hitCounts: Record<string, number> = {};
-
-    let lintedRules: OxlintRule[] | undefined;
-    if (options?.rule) {
-      lintedRules = [options.rule];
-    } else if (options?.rules) {
-      lintedRules = options.rules;
-    } else if (options && !options.isRunAll) {
-      lintedRules = Object.values(getState().rulesByCategory)
-        .flat()
-        .filter((r) => r.isActive);
-    }
-
-    insightsData.forEach((d: any) => {
-      const code = d.code;
-      hitCounts[code] = (hitCounts[code] || 0) + 1;
-    });
-
-    updateRuleHits(hitCounts, lintedRules);
+    updateRuleHits(insightsData, getLintedRules(options));
 
     const errors = insightsData.filter((d: any) => d.severity === "error").length;
     const warnings = insightsData.filter((d: any) => d.severity === "warning").length;

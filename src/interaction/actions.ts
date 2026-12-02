@@ -51,11 +51,10 @@ function handleOpenDocs(): void {
   const state = getState();
   if (state.activePane !== PANES.RULES) return;
 
-  const currentCategoryRules = getCurrentCategoryRules();
-  const rule = currentCategoryRules[state.selectedRuleIndex];
-  const docsUrl = rule.docs_url || rule.url;
+  const rule = getCurrentCategoryRules()[state.selectedRuleIndex];
+  const docsUrl = rule?.docs_url || rule?.url;
 
-  if (rule && docsUrl) {
+  if (docsUrl) {
     let cmd: string;
     let args: string[];
 

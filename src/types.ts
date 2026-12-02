@@ -1,4 +1,5 @@
 import type { PANES, ANSI } from "./config.js";
+import type { RuleIndex } from "./oxlint/rule-keys.js";
 
 export type RuleStatus = "off" | "warn" | "error";
 
@@ -43,6 +44,8 @@ export type State = {
   message: string;
   messageType: keyof typeof ANSI;
   categories: string[];
+  rules: OxlintRule[];
+  ruleIndex: RuleIndex;
   rulesByCategory: Record<string, OxlintRule[]>;
   config: OxlintConfig;
   configPath: string | null;

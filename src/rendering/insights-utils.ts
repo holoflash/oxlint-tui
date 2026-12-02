@@ -1,45 +1,29 @@
 import type { OxlintRule } from "../types.js";
+import { isFixable, type RuleIndex } from "../oxlint/rule-keys.js";
 
-export function buildRuleToGroupsMap(
-  rulesByCategory: Record<string, OxlintRule[]>,
-): Record<string, Set<string>> {
-  const rulesToGroups: Record<string, Set<string>> = {};
-
-  Object.entries(rulesByCategory).forEach(([groupName, rules]) => {
-    rules.forEach((rule) => {
-      if (!rulesToGroups[rule.value]) rulesToGroups[rule.value] = new Set();
-      rulesToGroups[rule.value].add(groupName);
-
-      if (rule.scope) {
-        const fullCode = `${rule.scope}/${rule.value}`;
-        if (!rulesToGroups[fullCode]) rulesToGroups[fullCode] = new Set();
-        rulesToGroups[fullCode].add(groupName);
-
-        const scopeCode = `${rule.scope}(${rule.value})`;
-        if (!rulesToGroups[scopeCode]) rulesToGroups[scopeCode] = new Set();
-        rulesToGroups[scopeCode].add(groupName);
-      }
-    });
-  });
-
-  return rulesToGroups;
-}
+type Diagnostic = { code?: string };
 
 export function calculateCategoryCounts(
-  insightsData: any[],
-  rulesToGroups: Record<string, Set<string>>,
+  insightsData: Diagnostic[],
+  rulesByCategory: Record<string, OxlintRule[]>,
+  ruleIndex: RuleIndex,
 ): Record<string, number> {
+  const groupsByRule = new Map<OxlintRule, string[]>();
+  for (const [groupName, rules] of Object.entries(rulesByCategory)) {
+    for (const rule of rules) {
+      const groups = groupsByRule.get(rule);
+      if (groups) groups.push(groupName);
+      else groupsByRule.set(rule, [groupName]);
+    }
+  }
+
   const categoryCounts: Record<string, number> = {};
-
-  insightsData.forEach((diagnostic) => {
-    const code = diagnostic.code;
-    const rulePart = code.includes("(") ? code.split("(")[1].split(")")[0] : code;
-    const groups = rulesToGroups[code] || rulesToGroups[rulePart] || new Set();
-
-    groups.forEach((group) => {
-      categoryCounts[group] = (categoryCounts[group] || 0) + 1;
-    });
-  });
+  for (const { code } of insightsData) {
+    const rule = ruleIndex.fromDiagnostic(code);
+    for (const group of (rule && groupsByRule.get(rule)) ?? []) {
+      categoryCounts[group] = (categoryCounts[group] ?? 0) + 1;
+    }
+  }
 
   return categoryCounts;
 }
@@ -59,36 +43,13 @@ export function sortCategoriesByCount(
 }
 
 export function calculateFixabilityStats(
-  insightsData: any[],
-  rulesByCategory: Record<string, OxlintRule[]>,
+  insightsData: Diagnostic[],
+  ruleIndex: RuleIndex,
 ): { fixable: number; notFixable: number } {
-  const rulesToFix: Record<string, boolean> = {};
+  const fixable = insightsData.filter(({ code }) => {
+    const rule = ruleIndex.fromDiagnostic(code);
+    return rule !== undefined && isFixable(rule);
+  }).length;
 
-  Object.values(rulesByCategory).forEach((rules) => {
-    rules.forEach((rule) => {
-      const isFixable = !!(rule.fix && rule.fix !== "none" && rule.fix !== "pending");
-      rulesToFix[rule.value] = isFixable;
-
-      if (rule.scope) {
-        rulesToFix[`${rule.scope}/${rule.value}`] = isFixable;
-        rulesToFix[`${rule.scope}(${rule.value})`] = isFixable;
-      }
-    });
-  });
-
-  let fixable = 0;
-  let notFixable = 0;
-
-  insightsData.forEach((diagnostic) => {
-    const code = diagnostic.code;
-    const rulePart = code.includes("(") ? code.split("(")[1].split(")")[0] : code;
-
-    if (rulesToFix[code] || rulesToFix[rulePart]) {
-      fixable++;
-    } else {
-      notFixable++;
-    }
-  });
-
-  return { fixable, notFixable };
+  return { fixable, notFixable: insightsData.length - fixable };
 }

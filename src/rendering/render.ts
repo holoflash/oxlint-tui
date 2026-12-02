@@ -42,6 +42,7 @@ export function render(): void {
       },
       insightsData: state.insightsData,
       rulesByCategory: state.rulesByCategory,
+      ruleIndex: state.ruleIndex,
       categories: state.categories,
     });
   } else {

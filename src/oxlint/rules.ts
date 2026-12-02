@@ -6,6 +6,9 @@ import { execSync } from "node:child_process";
 import { exit, argv } from "node:process";
 import type { OxlintRule, OxlintConfig, RuleStatus } from "../types.js";
 import { getState } from "../state.js";
+import { createRuleIndex, isFixable, type RuleIndex } from "./rule-keys.js";
+
+const DEFAULT_CONFIG_FILES = [".oxlintrc.json", ".oxlintrc.jsonc"];
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 export function loadDescriptions() {
@@ -14,24 +17,6 @@ export function loadDescriptions() {
     return JSON.parse(zlib.brotliDecompressSync(fs.readFileSync(compressedPath)).toString());
   }
   return undefined;
-}
-
-function getRuleStatus(ruleName: string, category: string, config: OxlintConfig): RuleStatus {
-  if (config.rules) {
-    let val = config.rules[ruleName];
-    if (val === undefined) {
-      const foundKey = Object.keys(config.rules).find((key) => key.endsWith(`/${ruleName}`));
-      if (foundKey) val = config.rules[foundKey];
-    }
-    if (val !== undefined) {
-      const status = Array.isArray(val) ? val[0] : val;
-      return status;
-    }
-  }
-  if (config.categories && config.categories[category]) {
-    return config.categories[category];
-  }
-  return "off";
 }
 
 function fetchRulesFromOxlint(): any[] {
@@ -58,8 +43,8 @@ function loadConfig(): { config: OxlintConfig; configPath: string | null } {
   const userConfigPath = argv[2];
   if (userConfigPath && fs.existsSync(userConfigPath)) {
     configPath = userConfigPath;
-  } else if (fs.existsSync(".oxlintrc.json")) {
-    configPath = ".oxlintrc.json";
+  } else {
+    configPath = DEFAULT_CONFIG_FILES.find((file) => fs.existsSync(file)) ?? null;
   }
 
   if (configPath) {
@@ -78,65 +63,56 @@ function loadConfig(): { config: OxlintConfig; configPath: string | null } {
   return { config, configPath };
 }
 
-function categorizeRules(
+function createRules(
   rulesData: any[],
   descriptions: Record<string, Record<string, string>> | undefined,
   config: OxlintConfig,
-): Record<string, OxlintRule[]> {
+): { rules: OxlintRule[]; ruleIndex: RuleIndex } {
+  const rules: OxlintRule[] = rulesData.map((rule) => ({
+    ...rule,
+    description: descriptions?.[rule.scope]?.[rule.value],
+    configStatus: "off",
+    isActive: false,
+  }));
+  const ruleIndex = createRuleIndex(rules);
+
+  const configured = new Map<OxlintRule, RuleStatus>();
+  for (const [key, value] of Object.entries(config.rules ?? {})) {
+    const rule = ruleIndex.fromConfigKey(key);
+    if (rule) configured.set(rule, Array.isArray(value) ? value[0] : value);
+  }
+
+  for (const rule of rules) {
+    const status = configured.get(rule) ?? config.categories?.[rule.category] ?? "off";
+    rule.configStatus = status;
+    rule.isActive = status === "error" || status === "warn";
+  }
+
+  return { rules, ruleIndex };
+}
+
+function categorizeRules(rules: OxlintRule[]): Record<string, OxlintRule[]> {
   const map: Record<string, OxlintRule[]> = {};
-  const fixableRules: OxlintRule[] = [];
-  const defaultRules: OxlintRule[] = [];
-  const typeAwareRules: OxlintRule[] = [];
   const scopes: Record<string, OxlintRule[]> = {};
 
-  rulesData.forEach((rule: any) => {
-    const cat = rule.category;
-    if (!map[cat]) map[cat] = [];
+  for (const rule of rules) {
+    (map[rule.category] ??= []).push(rule);
+    if (rule.scope) (scopes[rule.scope] ??= []).push(rule);
+  }
 
-    const status = getRuleStatus(rule.value, cat, config);
-    const description = descriptions?.[rule.scope]?.[rule.value];
+  map["fixable"] = rules.filter(isFixable);
+  map["default"] = rules.filter((rule) => rule.default === true);
+  map["type-aware"] = rules.filter((rule) => rule.type_aware === true);
 
-    const ruleObj: OxlintRule = {
-      ...rule,
-      description,
-      configStatus: status,
-      isActive: status === "error" || status === "warn",
-    };
-
-    if (rule.scope) {
-      if (!scopes[rule.scope]) scopes[rule.scope] = [];
-      scopes[rule.scope].push(ruleObj);
-    }
-
-    map[cat].push(ruleObj);
-
-    if (rule.fix && rule.fix !== "none" && rule.fix !== "pending") {
-      fixableRules.push(ruleObj);
-    }
-    if (rule.default === true) {
-      defaultRules.push(ruleObj);
-    }
-    if (rule.type_aware === true) {
-      typeAwareRules.push(ruleObj);
-    }
-  });
-
-  map["fixable"] = fixableRules;
-  map["default"] = defaultRules;
-  map["type-aware"] = typeAwareRules;
-
-  Object.entries(scopes).forEach(([scope, rules]) => {
-    map[scope] = rules;
-  });
-
-  return map;
+  return { ...map, ...scopes };
 }
 
 export function loadRules() {
   const descriptions = loadDescriptions();
   const rulesData = fetchRulesFromOxlint();
   const { config, configPath } = loadConfig();
-  const rulesByCategory = categorizeRules(rulesData, descriptions, config);
+  const { rules, ruleIndex } = createRules(rulesData, descriptions, config);
+  const rulesByCategory = categorizeRules(rules);
 
   const specialCategories = ["default", "fixable", "type-aware"];
 
@@ -158,6 +134,8 @@ export function loadRules() {
 
   return {
     categories: groupedCategories,
+    rules,
+    ruleIndex,
     rulesByCategory,
     config,
     configPath,
