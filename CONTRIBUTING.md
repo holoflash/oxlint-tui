@@ -35,7 +35,7 @@ vp help
 
 2. **Clone your fork**
    - `git clone https://github.com/<your-username>/oxlint-config-ui.git`
-   - `cd oxlint-tui`
+   - `cd oxlint-config-ui`
 
 3. **Create a new branch**
    - `git checkout -b your-feature-or-fix`

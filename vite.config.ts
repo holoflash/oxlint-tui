@@ -7,7 +7,7 @@ export default defineConfig({
   pack: {
     entry: ["./src/index.ts"],
     format: ["esm"],
-    target: "node18",
+    target: "node20.19",
     clean: true,
     minify: true,
     banner: {

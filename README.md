@@ -10,11 +10,11 @@ It automatically loads your local configuration (if one exists) to show you the 
 
 - **Rule Discovery**: Explore the full catalog of Oxlint rules, categorized by scope and severity, to discover new linting opportunities for your project.
 - **Non-Destructive**: Toggling rules happens entirely in memory. No changes are written to disk, making it safe to experiment without messing up your config or comments.
-- **Config Aware**: Reads `.oxlintrc.json` or your provided config file to initialize the state, but works even if no config file exists.
+- **Config Aware**: Reads `.oxlintrc.json`, `.oxlintrc.jsonc` or your provided config file to initialize the state and uses it when linting, but works even if no config file exists.
 - **Details**: View description, category, scope, fix, default, and type-aware rule parameters at a glance.
 - **Hit Counts**: See exactly how many violations each rule triggers in your codebase. Hits are displayed next to the rule name (e.g., `no-debugger (3)`).
 - **Run All**: Quickly run every available rule (even those toggled off) to see what else might be lurking in your code.
-- **View Docs**: Press <kbd>ENTER</kbd> on any rule to open its official documentation in your browser.
+- **View Docs**: Press <kbd>d</kbd> on any rule to open its official documentation in your browser.
 - **Zero Dependencies**: Written in pure Node.js without any heavy TUI libraries.
 
 ### Insights
@@ -32,7 +32,7 @@ This helps you prioritize which issues to tackle first and understand the potent
 
 ### Quick Start (via npx)
 
-Run it directly in your project folder (where your `.oxlintrc.json` is located):
+Run it directly in your project folder (where your `.oxlintrc.json` or `.oxlintrc.jsonc` is located):
 
 ```bash
 npx oxlint-tui
@@ -71,8 +71,8 @@ oxlint-tui
 
 ## Requirements
 
-- Node.js >= 20
-- The tool runs `npx oxlint` and `npx oxlint-tsgolint` internally.
+- Node.js `^20.19.0` or `>=22.12.0`
+- The tool runs `npx oxlint` and `npx oxlint-tsgolint` internally, using the versions installed in your project if present.
 
 ## Contributing
 
